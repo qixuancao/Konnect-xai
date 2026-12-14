@@ -147,10 +147,16 @@ ambiguous. The rename collision rule (#37) already refused that state.
   `create_missing` such an entry was, and stays, a per-item "not found"
   failure.
 - An entry naming an existing field exactly still updates it in place.
-- `add_component_annotation` (a `key` differing only in case from an existing
-  field) and `group_components` (a component holding `group` or another case
-  variant of `Group`) refuse the same state with their existing error shapes
-  and write nothing.
+- `add_component_annotation` refuses a `key` that differs only in case from an
+  existing field, with its existing error shape, and writes nothing.
+- `group_components` refuses a component that holds `group` or another case
+  variant of `Group`. It writes per item: that component is listed in
+  `outcome.failures` and left unwritten, and the other references still land.
+- The comparison is ASCII case only (`eq_ignore_ascii_case`), the same as the
+  rename rule. Non-ASCII pairs such as `Änderung` and `änderung` are not
+  treated as variants.
+- `fields: {"value": "x"}` on a component holding `Value` is now refused as a
+  case variant. Before, it created a stray `value` field.
 
 ## Unreleased: `rename_schematic_net_label` (#37)
 

@@ -770,3 +770,28 @@ async fn annotation_and_group_writers_refuse_a_case_variant() {
         assert_eq!(read(&path), source, "{tool} changed the file");
     }
 }
+
+#[tokio::test]
+async fn group_components_refuses_only_the_colliding_component() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = SHEET.replace(
+        "(property \"MPN\" \"MPN-679-R1\"",
+        "(property \"group\" \"MPN-679-R1\"",
+    );
+    let path = sheet(&dir, &source);
+    let result = call(
+        "group_components",
+        &path,
+        json!({"group_name": "G", "references": ["R1", "U1"]}),
+    )
+    .await;
+    assert!(!result.is_error, "{result:?}");
+    assert!(
+        body(&result).to_string().contains("would collide"),
+        "{result:?}"
+    );
+    let written = read(&path);
+    assert!(written.contains("(property \"group\" \"MPN-679-R1\""));
+    assert_eq!(written.matches("(property \"Group\" \"G\"").count(), 3);
+    assert_eq!(written.matches("(property \"Group\" \"MPN").count(), 0);
+}

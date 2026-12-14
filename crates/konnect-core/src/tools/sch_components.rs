@@ -353,7 +353,8 @@ pub fn tools() -> Vec<ToolDef> {
         ),
         tool!(
             "add_component_annotation",
-            "Add or update a custom property consistently across every placed unit of a component.",
+            "Add or update a custom property consistently across every placed unit of a component. \
+             A key that differs only in case from an existing field is refused and nothing is written.",
             json!({
                 "type": "object",
                 "properties": {
@@ -371,7 +372,8 @@ pub fn tools() -> Vec<ToolDef> {
             "Add or update a group property on every placed unit of multiple components. \
              Writes per item: valid items land, each refused item is listed by \
              index in outcome.failures, and a call that applies nothing is an error \
-             and writes nothing.",
+             and writes nothing. A component that already holds a field differing \
+             only in case from 'Group' is refused as an item.",
             json!({
                 "type": "object",
                 "properties": {
