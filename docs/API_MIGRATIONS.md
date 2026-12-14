@@ -120,13 +120,37 @@ longer refuses those keys.
   in another case are now `invalid_argument` too. The last was already
   refused as `plan_blocked`; only its kind changes. Before, the first two
   let one call leave two fields that differ only in case, which the rename
-  collision rule refuses. A plain `fields` entry can still create a case
-  variant of an existing field (https://github.com/takurot/Konnect-xai/issues/231).
+  collision rule refuses. A plain `fields` entry creating a case variant of
+  an existing field is refused since #231 (below).
 - Behavior change for native-attribute batches: a verified-commit failure now
   carries the batch `outcome`. A refusal before the write is
   `status: failed`, `written: false`; a failed readback after the write keeps
   `mutation_outcome_uncertain` and adds `status: uncertain`, `written: null`
   and an unsafe retry. Before, these errors had no `outcome`.
+
+## Unreleased: `fields` refuses a case variant of an existing field (#231)
+
+Behavior change, no argument change. Exports and BOM presets compare field
+names loosely, so two fields that differ only in case (`MPN` and `mpn`) are
+ambiguous. The rename collision rule (#37) already refused that state.
+
+- `edit_schematic_component`: a `fields` entry that would create a field
+  whose name differs only in case from a field the component already has is
+  refused with `plan_blocked` (`operation: edit_schematic_component`), and the
+  reason names the existing field. The whole call writes nothing, including
+  its other fields and arguments. Before, the call succeeded and left both
+  fields.
+- `batch_edit_schematic_components` with `create_missing: true`: the same
+  entry refuses the whole batch with `plan_blocked`
+  (`operation: batch_edit_schematic_components`), the item listed by index in
+  `outcome.failures`, `applied: []`, `written: false`. Without
+  `create_missing` such an entry was, and stays, a per-item "not found"
+  failure.
+- An entry naming an existing field exactly still updates it in place.
+- `add_component_annotation` (a `key` differing only in case from an existing
+  field) and `group_components` (a component holding `group` or another case
+  variant of `Group`) refuse the same state with their existing error shapes
+  and write nothing.
 
 ## Unreleased: `rename_schematic_net_label` (#37)
 
