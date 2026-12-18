@@ -1,0 +1,134 @@
+name: CI rerun
+
+# Reruns CI jobs that were cancelled before any runner picked them up (#283).
+# workflow_run only fires for the copy of this file on the default branch.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: CI run id to evaluate
+        required: true
+        type: string
+      run_attempt:
+        description: Attempt to evaluate (default latest)
+        required: false
+        type: string
+      dry_run:
+        description: Report the decision without rerunning
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: ci-rerun-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun jobs that never got a runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Decide and rerun
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { decide, recheck, freshnessLookup, isExpectedRerunRefusal } = require(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/ci-rerun-decision.js`
+            );
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const dispatched = context.eventName === "workflow_dispatch";
+            const inputs = context.payload.inputs ?? {};
+            const dryRun = dispatched && String(inputs.dry_run) !== "false";
+
+            async function loadRun(runId, attempt) {
+              const { data } = attempt
+                ? await github.rest.actions.getWorkflowRunAttempt({
+                    owner, repo, run_id: runId, attempt_number: attempt
+                  })
+                : await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId });
+              return data;
+            }
+
+            async function loadFacts(run) {
+              const lookup = freshnessLookup(run);
+              if (!lookup) return null;
+              if (lookup.kind === "branch") {
+                const { data } = await github.rest.repos.getBranch({ owner, repo, branch: lookup.branch });
+                return { branchSha: data.commit.sha };
+              }
+              const pulls = lookup.kind === "pull"
+                ? [(await github.rest.pulls.get({ owner, repo, pull_number: lookup.number })).data]
+                : await github.paginate(github.rest.pulls.list, {
+                    owner, repo, state: "open", head: lookup.head, per_page: 100
+                  });
+              return {
+                pulls: pulls.map(pull => ({ number: pull.number, state: pull.state, head_sha: pull.head.sha }))
+              };
+            }
+
+            let run;
+            if (dispatched) {
+              const digits = /^[1-9][0-9]*$/;
+              const attempt = inputs.run_attempt || "";
+              if (!digits.test(inputs.run_id) || (attempt && !digits.test(attempt))) {
+                core.setFailed("run_id and run_attempt must be positive integers");
+                return;
+              }
+              run = await loadRun(Number(inputs.run_id), attempt ? Number(attempt) : null);
+            } else {
+              run = context.payload.workflow_run;
+            }
+
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              owner, repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100
+            });
+            const decision = decide({ run, jobs, facts: await loadFacts(run) });
+            let final = decision;
+            let recheckLine = "not reached";
+            if (decision.action === "rerun") {
+              const latest = await loadRun(run.id, null);
+              final = recheck({ original: run, latest, facts: await loadFacts(latest) });
+              recheckLine = `${final.action}: ${final.reason}`;
+            }
+
+            let result = final.action === "rerun" ? "rerun not requested (dry run)" : "no rerun";
+            if (final.action === "rerun" && !dryRun) {
+              try {
+                await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id });
+                result = "rerun of failed jobs requested";
+              } catch (error) {
+                if (!isExpectedRerunRefusal({ status: error.status, message: error.message })) throw error;
+                result = `rerun refused: ${error.message}`;
+                core.warning(result);
+              }
+            }
+
+            core.info(`run ${run.id} attempt ${run.run_attempt}: ${decision.action} (${decision.reason}); ${result}`);
+            await core.summary
+              .addHeading("CI rerun decision", 3)
+              .addTable([
+                [{ data: "Field", header: true }, { data: "Value", header: true }],
+                ["Run", `${run.id}`],
+                ["Attempt", `${run.run_attempt}`],
+                ["Event", `${run.event}`],
+                ["Target jobs", decision.targets.join(", ") || "none"],
+                ["Decision", `${decision.action}: ${decision.reason}`],
+                ["Recheck", recheckLine],
+                ["Dry run", `${dryRun}`],
+                ["Result", result]
+              ])
+              .write();
