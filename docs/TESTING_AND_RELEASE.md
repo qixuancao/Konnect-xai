@@ -277,9 +277,12 @@ each `CI` run and reruns only the failed jobs when all of these hold:
 The decision lives in
 [`ci-rerun-decision.js`](../.github/scripts/ci-rerun-decision.js), a pure module
 covered by `node --test` in the `npm launcher` job with fixtures minimized from
-the recorded incidents. Every evaluation writes the run, attempt, target jobs,
-decision, and result to the job summary. A rerun refused because the run is
-already running is logged and the job succeeds. Other API errors fail the job.
+the recorded incidents. The job starts only for a manual dispatch or a `CI` run
+that concluded `failure`. Every evaluation writes the run, attempt, target jobs,
+decision, and result to the job summary. When an API call fails partway, the
+summary still records what was known and the error message. A rerun refused
+because the run is already running is logged and the job succeeds. Other API
+errors fail the job.
 
 `workflow_run` only fires for the workflow file on the default branch, so a PR
 cannot exercise it live. Check a change after merge with a dry run, which
@@ -290,7 +293,10 @@ gh workflow run ci-rerun.yml --repo takurot/Konnect-xai -f run_id=49303614681 -f
 ```
 
 When `run_attempt` names an older attempt, the recheck reports that the attempt
-changed. That is expected. The decision row shows the classification.
+changed. That is expected. The Target jobs row shows the classification. The
+Decision row also depends on the head check, the PR still being open at the
+run's commit or `main` still pointing at it, so an old run whose PR has moved on
+or closed reports a skip there.
 
 Limits:
 

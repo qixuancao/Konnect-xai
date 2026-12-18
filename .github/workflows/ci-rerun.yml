@@ -30,6 +30,7 @@ concurrency:
 jobs:
   rerun:
     name: Rerun jobs that never got a runner
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -80,55 +81,77 @@ jobs:
               };
             }
 
-            let run;
-            if (dispatched) {
-              const digits = /^[1-9][0-9]*$/;
-              const attempt = inputs.run_attempt || "";
-              if (!digits.test(inputs.run_id) || (attempt && !digits.test(attempt))) {
-                core.setFailed("run_id and run_attempt must be positive integers");
-                return;
+            const row = {
+              run: `${context.payload.workflow_run?.id ?? "unknown"}`,
+              attempt: `${context.payload.workflow_run?.run_attempt ?? "unknown"}`,
+              event: "unknown",
+              targets: "unknown",
+              decision: "not reached",
+              recheck: "not reached",
+              result: "not reached"
+            };
+            try {
+              let run;
+              if (dispatched) {
+                const digits = /^[1-9][0-9]*$/;
+                const attempt = inputs.run_attempt || "";
+                if (!digits.test(inputs.run_id) || (attempt && !digits.test(attempt))) {
+                  row.result = "run_id and run_attempt must be positive integers";
+                  core.setFailed(row.result);
+                  return;
+                }
+                row.run = inputs.run_id;
+                row.attempt = attempt || "latest";
+                run = await loadRun(Number(inputs.run_id), attempt ? Number(attempt) : null);
+              } else {
+                run = context.payload.workflow_run;
               }
-              run = await loadRun(Number(inputs.run_id), attempt ? Number(attempt) : null);
-            } else {
-              run = context.payload.workflow_run;
-            }
+              row.run = `${run.id}`;
+              row.attempt = `${run.run_attempt}`;
+              row.event = `${run.event}`;
 
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-              owner, repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100
-            });
-            const decision = decide({ run, jobs, facts: await loadFacts(run) });
-            let final = decision;
-            let recheckLine = "not reached";
-            if (decision.action === "rerun") {
-              const latest = await loadRun(run.id, null);
-              final = recheck({ original: run, latest, facts: await loadFacts(latest) });
-              recheckLine = `${final.action}: ${final.reason}`;
-            }
-
-            let result = final.action === "rerun" ? "rerun not requested (dry run)" : "no rerun";
-            if (final.action === "rerun" && !dryRun) {
-              try {
-                await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id });
-                result = "rerun of failed jobs requested";
-              } catch (error) {
-                if (!isExpectedRerunRefusal({ status: error.status, message: error.message })) throw error;
-                result = `rerun refused: ${error.message}`;
-                core.warning(result);
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                owner, repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100
+              });
+              const decision = decide({ run, jobs, facts: await loadFacts(run) });
+              row.targets = decision.targets.join(", ") || "none";
+              row.decision = `${decision.action}: ${decision.reason}`;
+              let final = decision;
+              if (decision.action === "rerun") {
+                const latest = await loadRun(run.id, null);
+                final = recheck({ original: run, latest, facts: await loadFacts(latest) });
+                row.recheck = `${final.action}: ${final.reason}`;
               }
-            }
 
-            core.info(`run ${run.id} attempt ${run.run_attempt}: ${decision.action} (${decision.reason}); ${result}`);
-            await core.summary
-              .addHeading("CI rerun decision", 3)
-              .addTable([
-                [{ data: "Field", header: true }, { data: "Value", header: true }],
-                ["Run", `${run.id}`],
-                ["Attempt", `${run.run_attempt}`],
-                ["Event", `${run.event}`],
-                ["Target jobs", decision.targets.join(", ") || "none"],
-                ["Decision", `${decision.action}: ${decision.reason}`],
-                ["Recheck", recheckLine],
-                ["Dry run", `${dryRun}`],
-                ["Result", result]
-              ])
-              .write();
+              row.result = final.action === "rerun" ? "rerun not requested (dry run)" : "no rerun";
+              if (final.action === "rerun" && !dryRun) {
+                try {
+                  await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id });
+                  row.result = "rerun of failed jobs requested";
+                } catch (error) {
+                  if (!isExpectedRerunRefusal({ status: error.status, message: error.message })) throw error;
+                  row.result = `rerun refused: ${error.message}`;
+                  core.warning(row.result);
+                }
+              }
+
+              core.info(`run ${run.id} attempt ${run.run_attempt}: ${final.action} (${final.reason}); ${row.result}`);
+            } catch (error) {
+              row.result = `error: ${error.message}`;
+              throw error;
+            } finally {
+              await core.summary
+                .addHeading("CI rerun decision", 3)
+                .addTable([
+                  [{ data: "Field", header: true }, { data: "Value", header: true }],
+                  ["Run", row.run],
+                  ["Attempt", row.attempt],
+                  ["Event", row.event],
+                  ["Target jobs", row.targets],
+                  ["Decision", row.decision],
+                  ["Recheck", row.recheck],
+                  ["Dry run", `${dryRun}`],
+                  ["Result", row.result]
+                ])
+                .write();
+            }

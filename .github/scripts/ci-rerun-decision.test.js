@@ -68,10 +68,25 @@ test('treats a cancelled job that ran steps as a real failure', () => {
   assertSkip(decide({ run, jobs, facts: openPull(run) }), /Check & Test \(macos-latest\) ran and ended cancelled/);
 });
 
-test('treats a cancelled job that held a runner but has no steps as a real failure', () => {
+const startedShapes = [
+  ['ran steps without a recorded runner', { steps: [{ number: 1, name: 'Set up job', conclusion: 'cancelled' }] }],
+  ['has a runner id only', { runner_id: 7 }],
+  ['has a runner name only', { runner_name: 'GitHub Actions 7' }],
+  ['is cancelled but not completed', { status: 'in_progress' }],
+];
+
+for (const [label, change] of startedShapes) {
+  test(`treats a cancelled job that ${label} as a real failure`, () => {
+    const run = unassignedRun();
+    const jobs = withJob(unassignedJobs(), 'Check & Test (macos-latest)', change);
+    assertSkip(decide({ run, jobs, facts: openPull(run) }), /Check & Test \(macos-latest\) ran and ended cancelled/);
+  });
+}
+
+test('counts a job with a null runner_id as never started', () => {
   const run = unassignedRun();
-  const jobs = withJob(unassignedJobs(), 'Check & Test (macos-latest)', { runner_id: 7, runner_name: 'GitHub Actions 7' });
-  assertSkip(decide({ run, jobs, facts: openPull(run) }), /Check & Test \(macos-latest\) ran and ended cancelled/);
+  const jobs = withJob(unassignedJobs(), 'Check & Test (macos-latest)', { runner_id: null });
+  assert.equal(decide({ run, jobs, facts: openPull(run) }).action, 'rerun');
 });
 
 test('skips while a job has not completed', () => {
@@ -179,6 +194,7 @@ test('recheck reruns only when the run is unchanged and its head is still curren
 
 test('recognizes a rerun refused because the run is already running', () => {
   assert.equal(isExpectedRerunRefusal({ status: 403, message: 'This workflow is already running' }), true);
+  assert.equal(isExpectedRerunRefusal({ status: 409, message: 'This workflow is already running' }), true);
   assert.equal(isExpectedRerunRefusal({ status: 403, message: 'Resource not accessible by integration' }), false);
   assert.equal(isExpectedRerunRefusal({ status: 500, message: 'already running' }), false);
 });
