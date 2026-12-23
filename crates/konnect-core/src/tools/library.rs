@@ -11927,19 +11927,25 @@ mod project_catalog_contract_tests {
     #[tokio::test]
     async fn symbol_search_finds_the_same_part_by_name_and_keyword_in_both_layouts() {
         let dir = tempfile::tempdir().unwrap();
+        // A missing user table would pull in the host's KiCad templates.
+        std::fs::write(
+            dir.path().join("sym-lib-table"),
+            "(sym_lib_table (version 7))",
+        )
+        .unwrap();
         let project = dir.path().join("project");
         let split = project.join("Split.kicad_symdir");
         std::fs::create_dir_all(&split).unwrap();
         let part = r#"(kicad_symbol_lib
-            (symbol "My_Part" (property "ki_keywords" "part Isolated")
-                (property "Description" "decoy")
-                (symbol "My_Part_0_1" (property "ki_keywords" "decoy"))))"#;
+            (symbol "KonnectPart_A" (property "ki_keywords" "KonnectPart KonnectKeyword")
+                (property "Description" "KonnectDecoy")
+                (symbol "KonnectPart_A_0_1" (property "ki_keywords" "KonnectDecoy"))))"#;
         std::fs::write(project.join("Combined.kicad_sym"), part).unwrap();
-        std::fs::write(split.join("My_Part.kicad_sym"), part).unwrap();
+        std::fs::write(split.join("KonnectPart_A.kicad_sym"), part).unwrap();
         std::fs::write(split.join("Broken.kicad_sym"), [0xff]).unwrap();
         std::fs::write(
             split.join("Other.kicad_sym"),
-            part.replace("My_Part", "WrongPart"),
+            part.replace("KonnectPart_A", "WrongPart"),
         )
         .unwrap();
         std::fs::write(
@@ -11954,27 +11960,39 @@ mod project_catalog_contract_tests {
         ctx.config.project_dir = Some(project.clone());
         crate::kicad_install::REQUEST_CONFIG_DIR
             .scope(dir.path().to_owned(), async {
-                for query in ["MY_P", "part", "sOlAtEd"] {
+                for query in ["konnectpart_", "KonnectPart", "konnectKey"] {
                     let found = body(
                         handle_search_symbols(&json!({"query":query}), &ctx)
                             .await
                             .unwrap(),
                     );
+                    assert!(found.get("table_source").is_none(), "{found}");
                     let ids: Vec<_> = found["results"]
                         .as_array()
                         .unwrap()
                         .iter()
                         .map(|r| &r["id"])
                         .collect();
-                    assert_eq!(ids, ["Combined:My_Part", "Split:My_Part"], "{query}");
+                    assert_eq!(
+                        ids,
+                        ["Combined:KonnectPart_A", "Split:KonnectPart_A"],
+                        "{query}"
+                    );
                 }
                 let info = body(
-                    handle_get_symbol_info(&json!({"lib_id":"Split:My_Part"}), &ctx)
+                    handle_get_symbol_info(&json!({"lib_id":"Split:KonnectPart_A"}), &ctx)
                         .await
                         .unwrap(),
                 );
-                assert_eq!(info["properties"]["ki_keywords"], "part Isolated");
-                for (query, limit, count) in [("decoy", 5, 0), ("part", 0, 0), ("isolated", 1, 1)] {
+                assert_eq!(
+                    info["properties"]["ki_keywords"],
+                    "KonnectPart KonnectKeyword"
+                );
+                for (query, limit, count) in [
+                    ("KonnectDecoy", 5, 0),
+                    ("KonnectPart", 0, 0),
+                    ("KonnectKeyword", 1, 1),
+                ] {
                     let args = json!({"query":query, "limit":limit});
                     assert_eq!(
                         body(handle_search_symbols(&args, &ctx).await.unwrap())["count"],
@@ -11988,12 +12006,19 @@ mod project_catalog_contract_tests {
     #[tokio::test]
     async fn footprint_search_matches_tags_once_in_the_selected_project() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("fp-lib-table"),
+            "(fp_lib_table (version 7))",
+        )
+        .unwrap();
         let project = dir.path().join("project");
         let library = project.join("Local.pretty");
         std::fs::create_dir_all(&library).unwrap();
         std::fs::write(
-            library.join("Socket.kicad_mod"),
-            include_str!("../../tests/fixtures/socket_kicad10.kicad_mod"),
+            library.join("KonnectSocket_1.kicad_mod"),
+            r#"(footprint "KonnectSocket_1" (layer "F.Cu")
+                (descr "KonnectDecoy")
+                (tags "KonnectSocket KonnectKeyboard"))"#,
         )
         .unwrap();
         std::fs::write(library.join("Broken.kicad_mod"), [0xff]).unwrap();
@@ -12008,18 +12033,19 @@ mod project_catalog_contract_tests {
         ctx.config.project_dir = Some(dir.path().to_owned());
         crate::kicad_install::REQUEST_CONFIG_DIR
             .scope(dir.path().to_owned(), async {
-                for query in ["socket", "KeYb"] {
+                for query in ["konnectsocket_", "KonnectSocket", "konnectKey"] {
                     let args = json!({"query":query, "project":project});
                     let found = body(handle_search_footprints(&args, &ctx).await.unwrap());
+                    assert!(found.get("table_source").is_none(), "{found}");
                     assert_eq!(found["count"], 1, "{query}");
-                    assert_eq!(found["results"][0]["id"], "Local:Socket");
+                    assert_eq!(found["results"][0]["id"], "Local:KonnectSocket_1");
                 }
-                let args = json!({"footprint_path":"Local:Socket", "project":project});
+                let args = json!({"footprint_path":"Local:KonnectSocket_1", "project":project});
                 assert_eq!(
                     body(handle_get_footprint_info(&args, &ctx).await.unwrap())["name"],
-                    "Socket"
+                    "KonnectSocket_1"
                 );
-                for (query, limit) in [("updated", 5), ("Socket", 0)] {
+                for (query, limit) in [("KonnectDecoy", 5), ("KonnectSocket", 0)] {
                     let args = json!({"query":query, "project":project, "limit":limit});
                     assert_eq!(
                         body(handle_search_footprints(&args, &ctx).await.unwrap())["count"],

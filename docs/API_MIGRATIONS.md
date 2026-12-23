@@ -3234,6 +3234,11 @@ name is returned, so its ID works with `get_symbol_info`.
 match still works if the file contents cannot be read. Both tools match
 case-insensitive substrings and return no hits for `limit: 0`.
 
+Footprint search considers regular `.kicad_mod` files with UTF-8 names.
+When a filename does not match, the search reads the file to check its
+tags, even for short queries. It stops at `limit` hits. A search with no
+matches can therefore read every footprint in the registered libraries.
+
 ## Unreleased - library search and listing on a fresh KiCad installation
 
 `search_symbols`, `search_footprints`, `list_symbol_libraries`, and
